@@ -150,13 +150,65 @@ def test_notice_that_keeps_failing_is_given_up_on(settings):
     assert outbox.messages == []
 
 
-def test_unreachable_notice_page_still_sends_without_body(settings):
+def test_unreachable_notice_page_postpones_the_notice(settings):
     settings.state_file.write_text(json.dumps([URL_2, URL_3]))
     outbox = Outbox()
     assert check(settings, Site(broken={URL_1}), outbox) == EXIT_OK
+    assert outbox.messages == []  # not sent without its text and files
+    assert URL_1 in saved(settings) and saved_entries(settings)[-1]["attempts"] == 1
+
+    assert check(settings, Site(), (later := Outbox())) == EXIT_OK
+    assert len(later.messages) == 1 and "blockquote" in later.messages[0]
+
+
+def test_notice_whose_page_never_loads_is_sent_bare_on_the_last_attempt(settings):
+    settings = replace(settings, max_send_attempts=2)
+    settings.state_file.write_text(json.dumps([URL_2, URL_3]))
+    site = Site(broken={URL_1})
+    assert check(settings, site, Outbox()) == EXIT_OK
+    outbox = Outbox()
+    assert check(settings, site, outbox) == EXIT_OK
     assert len(outbox.messages) == 1
     assert "General Notice" in outbox.messages[0]
     assert "blockquote" not in outbox.messages[0]
+    assert "attempts" not in saved_entries(settings)[-1]
+
+
+def _seen_with(settings, **changes):
+    entries = [
+        {
+            "url": URL_1,
+            "title": "General Notice (regarding usage of web groups/ blogs/ social media)",
+            "date": "01 Jan 2026",
+        },
+        {"url": URL_2},
+        {"url": URL_3},
+    ]
+    entries[0].update(changes)
+    settings.state_file.write_text(json.dumps(entries))
+
+
+def test_notice_with_a_changed_date_is_sent_again_as_updated(settings):
+    _seen_with(settings)
+    outbox = Outbox()
+    assert check(settings, Site(), outbox) == EXIT_OK
+    assert len(outbox.messages) == 1 and "Updated" in outbox.messages[0]
+    assert saved_entries(settings)[0]["date"] != "01 Jan 2026"
+
+    assert check(settings, Site(), (again := Outbox())) == EXIT_OK
+    assert again.messages == []  # only once
+
+
+def test_truncated_listing_title_is_not_an_update(settings):
+    listed = Site().__call__("https://board")
+    assert "web groups/ ..." in listed
+    from notice_bot.parser import parse_notice_list
+
+    date = parse_notice_list(listed)[0].date
+    _seen_with(settings, date=date)
+    outbox = Outbox()
+    assert check(settings, Site(), outbox) == EXIT_OK
+    assert outbox.messages == []
 
 
 def test_unreachable_board_fails_the_run(settings):

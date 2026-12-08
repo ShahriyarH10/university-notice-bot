@@ -70,6 +70,19 @@ class SeenStore:
     def __len__(self) -> int:
         return sum(1 for e in self._entries.values() if e.attempts is None)
 
+    def attempts(self, url: str) -> int:
+        """Failed delivery attempts so far for a notice still waiting to be sent."""
+        entry = self._entries.get(url)
+        return (entry.attempts or 0) if entry else 0
+
+    def get(self, url: str) -> SeenEntry | None:
+        """The entry for a delivered notice, or None."""
+        return self._entries.get(url) if url in self else None
+
+    def update(self, url: str, *, title: str | None, date: str | None, seen_at: str | None) -> None:
+        """Refresh a delivered notice after it was re-sent, keeping its pin."""
+        self._entries[url] = replace(self._entries[url], title=title, date=date, seen_at=seen_at)
+
     def record_failure(self, url: str, *, title: str | None = None, date: str | None = None) -> int:
         """Count one more failed delivery of `url` and return the total."""
         entry = self._entries.get(url) or SeenEntry(url=url, title=title, date=date)

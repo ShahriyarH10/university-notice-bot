@@ -64,10 +64,16 @@ def shorten(text: str, limit: int) -> str:
 
 
 def format_message(
-    notice: Notice, body: str, *, max_body_length: int = 600, caption: bool = False
+    notice: Notice,
+    body: str,
+    *,
+    max_body_length: int = 600,
+    caption: bool = False,
+    updated: bool = False,
 ) -> OutgoingMessage:
     """Build the message for a notice. With `caption`, it is kept short enough
-    to be the caption of the notice's files, link included.
+    to be the caption of the notice's files, link included. `updated` marks a
+    notice that was already sent but has changed on the board.
 
     Layout::
 
@@ -85,6 +91,8 @@ def format_message(
     """
     category = categorize(notice.title)
     meta = f"{category.emoji} {category.hashtag}"
+    if updated:
+        meta = f"🔄 Updated  ·  {meta}"
     if notice.date != DATE_UNAVAILABLE:
         meta += f"  ·  📅 {html.escape(notice.date)}"
 

@@ -10,8 +10,8 @@ from notice_bot.categories import categorize
 from notice_bot.config import LOCAL_TZ, Settings
 from notice_bot.http import FetchError
 from notice_bot.models import Attachment, Notice
-from notice_bot.parser import parse_notice_detail, parse_notice_list
-from notice_bot.state import SEEN_AT_FORMAT, SeenStore
+from notice_bot.parser import DATE_UNAVAILABLE, parse_notice_detail, parse_notice_list
+from notice_bot.state import SEEN_AT_FORMAT, SeenEntry, SeenStore
 from notice_bot.telegram import OutgoingMessage, TelegramError, format_message
 
 log = logging.getLogger(__name__)
@@ -78,9 +78,15 @@ def run(
     store.load()
 
     new_notices = [n for n in notices if n.url not in store]
+    updated_urls = {n.url for n in notices if _is_updated(n, store.get(n.url))}
     if resync:
         log.info("Resync: recording %d notice(s) without sending.", len(new_notices))
         _record(store, new_notices, dry_run=dry_run)
+        for notice in notices:
+            if notice.url in updated_urls:
+                store.update(notice.url, title=notice.title, date=notice.date, seen_at=_now())
+        if updated_urls and not dry_run:
+            store.save()
         return EXIT_OK
     # Notices are checked every 45 minutes, so the board always overlaps what was
     # already sent. If none of it does, the site most likely changed its URLs,
@@ -93,15 +99,19 @@ def run(
             len(notices),
         )
         return EXIT_FAILED
-    if not new_notices:
+    queue = [n for n in notices if n.url not in store or n.url in updated_urls]
+    if not queue:
         log.info("No new notices. Standing by.")
 
     failures = 0
     # Oldest first, so they arrive in chronological order.
-    for notice in reversed(new_notices):
-        log.info("New notice: %s", notice.title)
-        notice, message, attachments = _prepare(notice, fetch, settings)
-        pin = categorize(notice.title).label in settings.pin_categories
+    for notice in reversed(queue):
+        is_update = notice.url in updated_urls
+        log.info("%s notice: %s", "Updated" if is_update else "New", notice.title)
+        notice, message, attachments, detail_ok = _prepare(
+            notice, fetch, settings, updated=is_update
+        )
+        pin = not is_update and categorize(notice.title).label in settings.pin_categories
         if dry_run:
             print("--- dry run: would send ---")
             print(f"{message.text}\n[{message.button_label}] {message.button_url}")
@@ -110,11 +120,24 @@ def run(
             print("(would pin)\n" if pin else "")
             continue
         assert messenger is not None
+        if not detail_ok and (
+            is_update or store.attempts(notice.url) + 1 < settings.max_send_attempts
+        ):
+            # The notice page didn't load, so the message would lack its text
+            # and files, and it can't be corrected once sent. Wait for a later
+            # run; a notice that never loads is sent bare on its last attempt.
+            if not is_update:
+                store.record_failure(notice.url, title=notice.title, date=notice.date)
+                store.save()
+            log.warning("Postponing %r until its page can be read.", notice.title)
+            continue
         try:
             message_id = _send(notice, message, _download(attachments, download), messenger)
         except TelegramError as exc:
-            failures += 1
             log.error("Could not send %r: %s", notice.title, exc)
+            if is_update:
+                continue  # already delivered once; the next run tries again
+            failures += 1
             attempts = store.record_failure(notice.url, title=notice.title, date=notice.date)
             if attempts >= settings.max_send_attempts:
                 log.error(
@@ -125,7 +148,10 @@ def run(
                 store.add(notice.url, title=notice.title, date=notice.date, seen_at=_now())
             store.save()  # otherwise the next run retries it, counting this attempt
             continue
-        store.add(notice.url, title=notice.title, date=notice.date, seen_at=_now())
+        if is_update:
+            store.update(notice.url, title=notice.title, date=notice.date, seen_at=_now())
+        else:
+            store.add(notice.url, title=notice.title, date=notice.date, seen_at=_now())
         store.save()  # persist per notice so a crash can't cause duplicates
 
         # Pinning is best-effort: the notice itself is already delivered and
@@ -139,10 +165,10 @@ def run(
                 store.set_pinned(notice.url, message_id)
                 store.save()
 
-    if new_notices and dry_run:
-        log.info("Dry run: %d notice(s) would be sent.", len(new_notices))
-    elif new_notices:
-        log.info("Done. %d sent, %d failed.", len(new_notices) - failures, failures)
+    if queue and dry_run:
+        log.info("Dry run: %d notice(s) would be sent.", len(queue))
+    elif queue:
+        log.info("Done. %d handled, %d failed.", len(queue) - failures, failures)
 
     _unpin_old(store, messenger, settings, dry_run=dry_run)
     return EXIT_FAILED if failures else EXIT_OK
@@ -201,6 +227,22 @@ def _is_truncation_of(short: str, full: str) -> bool:
     return bool(stem) and target.startswith(stem)
 
 
+def _is_updated(listed: Notice, seen: SeenEntry | None) -> bool:
+    """True if a notice we already delivered now shows a different date or
+    title on the board. Entries from older versions lack these fields and are
+    never treated as updated."""
+    if seen is None:
+        return False
+    if seen.date and listed.date != DATE_UNAVAILABLE and listed.date != seen.date:
+        return True
+    if seen.title and listed.title != seen.title:
+        return not (
+            _is_truncation_of(listed.title, seen.title)
+            or _is_truncation_of(seen.title, listed.title)
+        )
+    return False
+
+
 def _alnum(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
@@ -211,16 +253,19 @@ def _now() -> str:
 
 
 def _prepare(
-    notice: Notice, fetch: Fetch, settings: Settings
-) -> tuple[Notice, OutgoingMessage, tuple[Attachment, ...]]:
+    notice: Notice, fetch: Fetch, settings: Settings, *, updated: bool = False
+) -> tuple[Notice, OutgoingMessage, tuple[Attachment, ...], bool]:
     """Fetch the notice page; return the notice (with its full title, if the
-    listing truncated it), the message to send and the files to send with it."""
+    listing truncated it), the message to send, the files to send with it, and
+    whether the page could be read."""
+    detail_ok = True
     body = ""
     attachments: tuple[Attachment, ...] = ()
     try:
         detail = parse_notice_detail(fetch(notice.url))
     except FetchError as exc:
-        log.warning("Sending %r without a body: %s", notice.title, exc)
+        detail_ok = False
+        log.warning("Could not read the page of %r: %s", notice.title, exc)
     else:
         body = detail.body
         attachments = detail.attachments[: settings.max_attachments]
@@ -239,9 +284,13 @@ def _prepare(
         if detail.title and _is_truncation_of(notice.title, detail.title):
             notice = replace(notice, title=detail.title)
     message = format_message(
-        notice, body, max_body_length=settings.max_body_length, caption=bool(attachments)
+        notice,
+        body,
+        max_body_length=settings.max_body_length,
+        caption=bool(attachments),
+        updated=updated,
     )
-    return notice, message, attachments
+    return notice, message, attachments, detail_ok
 
 
 def _download(
