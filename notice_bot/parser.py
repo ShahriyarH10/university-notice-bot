@@ -6,6 +6,7 @@ import calendar
 import logging
 import posixpath
 import re
+from typing import Literal
 from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
@@ -107,6 +108,7 @@ def _attachments(title_tag: Tag, base_url: str) -> tuple[Attachment, ...]:
             continue
         filename = posixpath.basename(path)
         extension = posixpath.splitext(filename)[1].casefold()
+        kind: Literal["photo", "document"]
         if extension in _PHOTO_EXTENSIONS:
             kind = "photo"
         elif extension in _DOCUMENT_EXTENSIONS:

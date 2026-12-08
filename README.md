@@ -108,7 +108,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 pytest                       # run the tests
-ruff check . && ruff format --check .
+ruff check . && ruff format --check . && mypy
 
 python -m notice_bot --dry-run              # print what would be sent; sends nothing, changes nothing
 python -m notice_bot --dry-run --state-file empty.json   # with `[]` in empty.json: preview every notice on the board

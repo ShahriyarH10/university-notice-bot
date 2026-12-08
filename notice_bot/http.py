@@ -15,9 +15,10 @@ class FetchError(RuntimeError):
 
 def create_session() -> requests.Session:
     # aiub.edu sits behind Cloudflare, which rejects plain `requests` clients.
-    return cloudscraper.create_scraper(
+    session: requests.Session = cloudscraper.create_scraper(
         browser={"browser": "chrome", "platform": "windows", "mobile": False}
     )
+    return session
 
 
 def fetch_html(
