@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
 
-# Runs share the state file in the repo, so they must never overlap.
+# Runs share the state file on the `state` branch, so they must never overlap.
 concurrency:
   group: notice-scraper
   cancel-in-progress: false
@@ -35,6 +35,14 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      # The record of delivered notices lives on its own branch, so the bot's
+      # commits stay out of main's history.
+      - name: Checkout state
+        uses: actions/checkout@v7
+        with:
+          ref: state
+          path: state
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -52,20 +60,21 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RESYNC: ${{ inputs.resync && '--resync' || '' }}
-        run: python -m notice_bot $RESYNC
+        run: python -m notice_bot --state-file state/last_notices.json $RESYNC
 
       # Runs even when the scraper failed part-way: notices that were already
       # delivered must be recorded, or the next run would send them again.
       - name: Commit and push state file
         if: ${{ !cancelled() && steps.scraper.conclusion != 'skipped' }}
+        working-directory: state
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           if [ -n "$(git status --porcelain last_notices.json)" ]; then
             git add last_notices.json
-            git commit -m "chore: update notice state [skip ci]"
-            # If main moved during the run (e.g. a code push), a plain push is
-            # rejected and the state would be lost, re-sending these notices.
+            git commit -m "chore: update notice state"
+            # Only this workflow writes to the state branch, but retry anyway
+            # (e.g. a manual edit) so delivered notices are never lost.
             for attempt in 1 2 3; do
               if git pull --rebase --quiet; then
                 git push && exit 0

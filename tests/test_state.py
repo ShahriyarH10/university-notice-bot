@@ -87,6 +87,16 @@ def test_save_drops_oldest_entries_beyond_limit(tmp_path):
     assert "https://n/0" not in store
 
 
+def test_save_keeps_pinned_and_pending_entries_when_trimming(tmp_path):
+    store = make_store(tmp_path, max_entries=3)
+    for i in range(5):
+        store.add(f"https://n/{i}")
+    store.set_pinned("https://n/0", 42)
+    store.record_failure("https://n/1")
+    store.save()
+    assert [e.url for e in store.entries()] == ["https://n/0", "https://n/1", "https://n/4"]
+
+
 def test_save_leaves_no_temp_file_behind(tmp_path):
     store = make_store(tmp_path)
     store.add("https://a")

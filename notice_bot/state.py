@@ -130,11 +130,21 @@ class SeenStore:
         if existing is None or existing.attempts is not None:
             self._entries[url] = SeenEntry(url=url, title=title, date=date, seen_at=seen_at)
 
+    def _trim(self) -> None:
+        """Drop the oldest entries beyond `max_entries`. Entries that are still
+        pinned or waiting to be delivered stay: dropping them would leave a pin
+        that is never removed, or a notice that is sent again."""
+        excess = len(self._entries) - self.max_entries
+        for url, entry in list(self._entries.items()):
+            if excess <= 0:
+                break
+            if entry.pinned is None and entry.attempts is None:
+                del self._entries[url]
+                excess -= 1
+
     def save(self) -> None:
         """Write atomically so an interrupted run can't leave a truncated file."""
-        if len(self._entries) > self.max_entries:
-            newest = list(self._entries.values())[-self.max_entries :]
-            self._entries = {e.url: e for e in newest}
+        self._trim()
         payload = [
             {k: v for k, v in asdict(entry).items() if v is not None}
             for entry in self._entries.values()

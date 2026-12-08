@@ -10,3 +10,4 @@ dist/
 .env
 .last_notices.json.tmp
 .DS_Store
+last_notices.json

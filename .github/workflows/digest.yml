@@ -18,6 +18,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Checkout state
+        uses: actions/checkout@v7
+        with:
+          ref: state
+          path: state
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -32,4 +38,4 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python -m notice_bot --digest
+        run: python -m notice_bot --state-file state/last_notices.json --digest
