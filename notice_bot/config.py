@@ -26,6 +26,9 @@ class Settings:
     # stay well above the number of notices shown on the listing page, or old
     # notices could be re-sent.
     max_state_entries: int = 500
+    # Delivery attempts per notice (one per run). After this many failures the
+    # notice is given up on, so one the chat rejects can't fail every run.
+    max_send_attempts: int = 5
     request_timeout: float = 30.0
     # Notices in these categories are pinned in the chat (see categories.py).
     pin_categories: frozenset[str] = frozenset({"Exams", "Registration", "Payments"})

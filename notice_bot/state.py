@@ -30,6 +30,9 @@ class SeenEntry:
     seen_at: str | None = None
     # Telegram message ID, while the bot keeps the notice pinned.
     pinned: int | None = None
+    # Failed delivery attempts so far. Set only on a notice that is still
+    # waiting to be delivered; such an entry does not count as seen.
+    attempts: int | None = None
 
     @property
     def seen_time(self) -> datetime | None:
@@ -61,10 +64,18 @@ class SeenStore:
         return self.path.exists()
 
     def __contains__(self, url: str) -> bool:
-        return url in self._entries
+        entry = self._entries.get(url)
+        return entry is not None and entry.attempts is None
 
     def __len__(self) -> int:
-        return len(self._entries)
+        return sum(1 for e in self._entries.values() if e.attempts is None)
+
+    def record_failure(self, url: str, *, title: str | None = None, date: str | None = None) -> int:
+        """Count one more failed delivery of `url` and return the total."""
+        entry = self._entries.get(url) or SeenEntry(url=url, title=title, date=date)
+        attempts = (entry.attempts or 0) + 1
+        self._entries[url] = replace(entry, attempts=attempts)
+        return attempts
 
     def entries(self) -> list[SeenEntry]:
         """All entries, oldest first."""
@@ -99,10 +110,12 @@ class SeenStore:
             return SeenEntry(url=item)
         if isinstance(item, dict) and isinstance(item.get("url"), str):
             fields = {k: item.get(k) for k in ("title", "date", "seen_at")}
-            pinned = item.get("pinned")
-            valid_pin = pinned is None or (isinstance(pinned, int) and not isinstance(pinned, bool))
-            if valid_pin and all(v is None or isinstance(v, str) for v in fields.values()):
-                return SeenEntry(url=item["url"], **fields, pinned=pinned)
+            ints = {k: item.get(k) for k in ("pinned", "attempts")}
+            valid_ints = all(
+                v is None or (isinstance(v, int) and not isinstance(v, bool)) for v in ints.values()
+            )
+            if valid_ints and all(v is None or isinstance(v, str) for v in fields.values()):
+                return SeenEntry(url=item["url"], **fields, **ints)
         raise StateError(f"{self.path} has an invalid entry: {item!r}")
 
     def add(
@@ -113,7 +126,8 @@ class SeenStore:
         date: str | None = None,
         seen_at: str | None = None,
     ) -> None:
-        if url not in self._entries:
+        existing = self._entries.get(url)
+        if existing is None or existing.attempts is not None:
             self._entries[url] = SeenEntry(url=url, title=title, date=date, seen_at=seen_at)
 
     def save(self) -> None:

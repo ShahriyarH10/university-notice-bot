@@ -128,11 +128,26 @@ def test_failed_delivery_is_retried_next_run_and_fails_the_run(settings):
     outbox = Outbox(fail_on=["Slot_1"])
     assert check(settings, Site(), outbox) == EXIT_FAILED
     assert len(outbox.messages) == 1  # the other notice still went out
-    assert saved(settings) == [URL_3, URL_1]
+    assert saved(settings) == [URL_3, URL_2, URL_1]
+    assert saved_entries(settings)[1]["attempts"] == 1  # waiting, not yet seen
 
     assert check(settings, Site(), (retry := Outbox())) == EXIT_OK
     assert len(retry.messages) == 1
     assert "Slot_1" in retry.messages[0]
+
+
+def test_notice_that_keeps_failing_is_given_up_on(settings):
+    settings = replace(settings, max_send_attempts=2)
+    settings.state_file.write_text(json.dumps([URL_3]))
+
+    for _ in range(2):
+        assert check(settings, Site(), Outbox(fail_on=["Slot_1"])) == EXIT_FAILED
+    entry = saved_entries(settings)[1]
+    assert "attempts" not in entry and "seen_at" in entry  # now counted as seen
+
+    outbox = Outbox(fail_on=["Slot_1"])
+    assert check(settings, Site(), outbox) == EXIT_OK
+    assert outbox.messages == []
 
 
 def test_unreachable_notice_page_still_sends_without_body(settings):

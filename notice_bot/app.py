@@ -82,7 +82,7 @@ def run(
         log.info("Resync: recording %d notice(s) without sending.", len(new_notices))
         _record(store, new_notices, dry_run=dry_run)
         return EXIT_OK
-    # Notices are checked every hour, so the board always overlaps what was
+    # Notices are checked every 45 minutes, so the board always overlaps what was
     # already sent. If none of it does, the site most likely changed its URLs,
     # and sending would repeat the whole board in the chat.
     if len(store) and len(new_notices) == len(notices):
@@ -115,7 +115,16 @@ def run(
         except TelegramError as exc:
             failures += 1
             log.error("Could not send %r: %s", notice.title, exc)
-            continue  # not marked as seen, so the next run retries it
+            attempts = store.record_failure(notice.url, title=notice.title, date=notice.date)
+            if attempts >= settings.max_send_attempts:
+                log.error(
+                    "Giving up on %r after %d failed attempts; it will not be retried.",
+                    notice.title,
+                    attempts,
+                )
+                store.add(notice.url, title=notice.title, date=notice.date, seen_at=_now())
+            store.save()  # otherwise the next run retries it, counting this attempt
+            continue
         store.add(notice.url, title=notice.title, date=notice.date, seen_at=_now())
         store.save()  # persist per notice so a crash can't cause duplicates
 

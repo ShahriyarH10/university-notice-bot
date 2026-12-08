@@ -1,4 +1,4 @@
-name: Hourly Notice Scraper
+name: Notice Scraper
 
 on:
   schedule:
@@ -82,7 +82,7 @@ jobs:
           fi
 
       # One message when the bot starts failing and one when it recovers, rather
-      # than one every hour. A single failed run (e.g. a Cloudflare challenge)
+      # than one every run. A single failed run (e.g. a Cloudflare challenge)
       # stays quiet: nothing is lost, the next run picks up the missed notices.
       - name: Report failure or recovery
         if: ${{ !cancelled() }}
